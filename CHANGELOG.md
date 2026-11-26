@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file, following t
 
 ## [Unreleased]
 
+## [8.2.3] - 2026-11-27
+
+### Changed
+
+- The bundled skill's wide tables use the compact form (no alignment padding past 300
+  columns) that the bitranox table formatter writes since bitranox-skills 11.29.0, matching the
+  marketplace copy. Whitespace only.
+
 ## [8.2.2] - 2026-11-16
 
 ### Fixed
