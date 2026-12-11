@@ -125,6 +125,13 @@ is stored as `EXTRA_<KEY>` (again `EXTRA_` while it still clashes), so no value 
 `MESSAGE` (so plain `journalctl` shows it) and also sent as `EXCEPTION_TEXT` / `STACK_TEXT`, both reserved. Priorities follow syslog (DEBUG 7, INFO 6, WARNING 4, ERROR 3,
 CRITICAL 2).
 
+A value is sent as `str(value)`: a nested dict or list in `extra` lands as ONE field holding its
+Python repr (`extra={"findings": {"unreachable": 1}}` gives `FINDINGS={'unreachable': 1}`), not
+JSON and not split into sub-fields, and `None`, `True` and `False` arrive as the text `None`,
+`True` and `False`. For a value you want to query, flatten it in the app before logging
+(`extra={"findings_unreachable": 1}` gives `FINDINGS_UNREACHABLE=1`, found with
+`journalctl FINDINGS_UNREACHABLE=1`).
+
 The adapter does NOT set `SYSLOG_IDENTIFIER`, so `journalctl -t myapp` finds nothing from it. Query by
 field: `journalctl SERVICE=myapp ENVIRONMENT=prod -o json` or `-o verbose`.
 
