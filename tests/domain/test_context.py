@@ -31,10 +31,12 @@ def collect_child_payload(serialized: ContextSnapshot) -> dict[str, Any]:
     queue: mp.Queue[Any] = mp.Queue()
     process = mp.Process(target=_child_process, args=(queue, serialized))
     process.start()
-    process.join(timeout=2)
+    # A spawned child re-imports the package; on Windows under a parallel run that alone can
+    # take seconds. join() returns as soon as the child exits, so the bound only caps a hang.
+    process.join(timeout=60)
     if process.exitcode != 0:
         raise AssertionError("Child process failed to propagate context")
-    return cast("dict[str, Any]", queue.get(timeout=2))
+    return cast("dict[str, Any]", queue.get(timeout=10))
 
 
 def test_log_context_rejects_blank_service() -> None:

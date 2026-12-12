@@ -85,9 +85,11 @@ def test_json_text_carries_the_context_to_a_child_process() -> None:
     queue: mp.Queue[Any] = mp.Queue()
     process = mp.Process(target=_child_process, args=(queue, text))
     process.start()
-    process.join(timeout=2)
+    # A spawned child re-imports the package; on Windows under a parallel run that alone can
+    # take seconds. join() returns as soon as the child exits, so the bound only caps a hang.
+    process.join(timeout=60)
     assert process.exitcode == 0
-    child_data = cast("dict[str, Any]", queue.get(timeout=2))
+    child_data = cast("dict[str, Any]", queue.get(timeout=10))
     assert (child_data["job_id"], child_data["extra"]) == ("job-1", {"tenant": "acme"})
 
 

@@ -110,7 +110,7 @@ def _encoded_json_size(key: str, value: Any) -> int:
     try:
         return len(json_codec.dumps({key: value}, default=str).encode())
     except TypeError:
-        # orjson refuses some values even with a default (an int beyond 64 bits):
+        # The codec can refuse a value even with a default (text with a lone surrogate):
         # measure the text the value would be coerced to.
         return len(json_codec.dumps({key: str(value)}).encode())
 

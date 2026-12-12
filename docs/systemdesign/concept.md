@@ -200,8 +200,8 @@ Public helpers for quick smoke tests: `hello_world`, `i_should_fail`, `summary_i
 
 ## M) Dependencies
 
-* Core: `rich`, `pydantic`, `python-dotenv`, `rich-click`, `lib_cli_exit_tools`, and `orjson` (below Python 3.14; from 3.14 the JSON codec falls back to stdlib `json` unless the extra is installed). Graylog TLS uses the standard library `ssl`.
-* Optional extras: `orjson`, `journald` (`systemd-python`, Linux), `eventlog` (`pywin32`, Windows).
+* Core: `rich`, `pydantic` (its `pydantic-core` is also the JSON encoder), `python-dotenv`, `rich-click`, `lib_cli_exit_tools`. Graylog TLS uses the standard library `ssl`.
+* Optional extras: `journald` (`systemd-python`, Linux), `eventlog` (`pywin32`, Windows).
 * Tooling: `pytest`, `hypothesis`, `ruff`, `pyright`.
 
 ---

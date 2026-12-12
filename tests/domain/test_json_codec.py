@@ -1,10 +1,9 @@
-"""The JSON codec uses orjson where it can, and stdlib json on a free-threaded build.
+"""The JSON codec writes with pydantic-core, in the form lib_log_rich files have always had.
 
-orjson ships no free-threaded build (its source build refuses one), so on such an
-interpreter the library must still serialise events, checkpoints and dumps, with
-the same bytes wherever the two encoders can agree. The stdlib backend follows
-orjson's choices for the values that differ by default: ``null`` for NaN and
-infinity, ISO text for datetimes, the string form of a UUID, an Enum's value.
+pydantic-core ships free-threaded wheels, so one encoder serves every interpreter. The value is
+shaped first, so the bytes match what orjson wrote: ``null`` for NaN and infinity, ISO text for
+datetimes (UTC as ``+00:00``, which Python 3.10 can read back), the string form of a UUID, an
+Enum's value. The golden strings below are orjson's own output for the same values.
 """
 
 from __future__ import annotations
@@ -16,16 +15,12 @@ import sys
 import sysconfig
 import uuid
 from importlib import metadata
-from typing import TYPE_CHECKING, Any
 
 import pytest
 from packaging.requirements import Requirement
 
 from lib_log_rich.domain import json_codec
 from tests.os_markers import OS_AGNOSTIC
-
-if TYPE_CHECKING:
-    from types import ModuleType
 
 pytestmark = [OS_AGNOSTIC]
 
@@ -36,7 +31,11 @@ class _Colour(enum.Enum):
     RED = "red"
 
 
-# Values on which orjson and the stdlib backend must produce the same bytes.
+class _Opaque:
+    def __str__(self) -> str:
+        return "opaque"
+
+
 _SHARED = {
     "text": "plain",
     "unicode": "grüße ☃",
@@ -62,75 +61,68 @@ _SHARED = {
     "empty_dict": {},
 }
 
-
-def _orjson() -> ModuleType:
-    return pytest.importorskip("orjson")
-
-
-def test_the_stdlib_backend_writes_null_for_non_finite_floats_at_any_depth() -> None:
-    codec = json_codec.StdlibCodec()
-
-    assert codec.dumps({"a": [math.nan, {"b": math.inf}], "c": -math.inf}) == '{"a":[null,{"b":null}],"c":null}'
-
-
-@pytest.mark.parametrize(("sort_keys", "indent"), [(False, False), (True, False), (False, True)])
-def test_both_backends_write_the_same_bytes(sort_keys: bool, indent: bool) -> None:
-    orjson_codec = json_codec.OrjsonCodec(_orjson())
-    stdlib_codec = json_codec.StdlibCodec()
-
-    expected = orjson_codec.dumps(_SHARED, sort_keys=sort_keys, indent=indent)
-
-    assert stdlib_codec.dumps(_SHARED, sort_keys=sort_keys, indent=indent) == expected
+# orjson.dumps(_SHARED, option=orjson.OPT_SORT_KEYS), the form earlier releases wrote.
+_SHARED_SORTED = (
+    '{"aware":"2025-09-30T12:00:05.000006+00:00","big_float":1e+20,"bool":true,'
+    '"control":"a\\u0000b\\nc","date":"2025-09-30","empty_dict":{},"empty_list":[],"enum":"red",'
+    '"float":0.30000000000000004,"inf":null,"int":42,"list":[1,"two",3.5,null],'
+    '"naive":"2025-09-30T12:00:05","nan":null,"neg_inf":null,"negative":-7,'
+    '"nested":{"a":{"y":[{"k":"v"}],"z":1},"b":2},"none":null,"text":"plain","time":"12:00:05",'
+    '"unicode":"grüße ☃","uuid":"00000000-0000-0000-0000-000000000001"}'
+)
 
 
-def test_both_backends_apply_a_caller_default_to_what_neither_encodes() -> None:
-    orjson_codec = json_codec.OrjsonCodec(_orjson())
-    stdlib_codec = json_codec.StdlibCodec()
-    payload = {"raw": b"\x00", "obj": object.__new__(_Opaque)}
-
-    assert stdlib_codec.dumps(payload, default=str) == orjson_codec.dumps(payload, default=str)
+def test_the_codec_writes_the_bytes_orjson_wrote() -> None:
+    assert json_codec.dumps(_SHARED, sort_keys=True) == _SHARED_SORTED
 
 
-@pytest.mark.parametrize("backend", ["orjson", "stdlib"])
-def test_a_value_neither_backend_encodes_raises_type_error(backend: str) -> None:
-    codec = json_codec.OrjsonCodec(_orjson()) if backend == "orjson" else json_codec.StdlibCodec()
+def test_an_indented_document_matches_orjson_indent_2() -> None:
+    expected = '{\n  "b": [\n    1,\n    {\n      "c": null\n    }\n  ],\n  "a": "x"\n}'
 
+    assert json_codec.dumps({"b": [1, {"c": None}], "a": "x"}, indent=True) == expected
+
+
+def test_a_utc_timestamp_keeps_the_offset_python_3_10_can_read() -> None:
+    stamp = dt.datetime(2025, 9, 30, 12, 0, 5, tzinfo=dt.timezone.utc)
+
+    written = json_codec.dumps({"t": stamp})
+
+    assert written == '{"t":"2025-09-30T12:00:05+00:00"}'
+    assert dt.datetime.fromisoformat(written[6:-2]) == stamp
+
+
+def test_non_finite_floats_are_written_as_null_at_any_depth() -> None:
+    assert json_codec.dumps({"a": [math.nan, {"b": math.inf}], "c": -math.inf}) == '{"a":[null,{"b":null}],"c":null}'
+
+
+def test_a_caller_default_converts_what_json_has_no_form_for() -> None:
+    payload = {"raw": b"\x00", "obj": object.__new__(_Opaque), "set": {1}}
+
+    assert json_codec.dumps(payload, default=str) == '{"raw":"b\'\\\\x00\'","obj":"opaque","set":"{1}"}'
+
+
+@pytest.mark.parametrize("value", [b"\x00", {1}, object()], ids=["bytes", "set", "object"])
+def test_a_value_json_has_no_form_for_raises_type_error_without_a_default(value: object) -> None:
     with pytest.raises(TypeError):
-        codec.dumps({"raw": b"\x00"})
+        json_codec.dumps({"raw": value})
 
 
-class _Opaque:
-    def __str__(self) -> str:
-        return "opaque"
+def test_text_with_a_lone_surrogate_raises_type_error() -> None:
+    with pytest.raises(TypeError):
+        json_codec.dumps({"s": "\ud800"})
 
 
-def test_a_free_threaded_build_never_imports_orjson() -> None:
-    def must_not_import() -> ModuleType | None:
-        raise AssertionError("orjson imported on a free-threaded build")
-
-    codec = json_codec.select_codec(free_threaded=True, import_orjson=must_not_import)
-
-    assert isinstance(codec, json_codec.StdlibCodec)
+def test_non_string_keys_are_spelled_as_json_spells_them() -> None:
+    assert json_codec.dumps({1: "a", False: "b", None: "c", 1.5: "d"}) == '{"1":"a","false":"b","null":"c","1.5":"d"}'
 
 
-def test_without_orjson_the_stdlib_backend_is_chosen() -> None:
-    codec = json_codec.select_codec(free_threaded=False, import_orjson=lambda: None)
-
-    assert isinstance(codec, json_codec.StdlibCodec)
-
-
-def test_with_orjson_on_a_gil_build_orjson_is_chosen() -> None:
-    orjson = _orjson()
-
-    codec = json_codec.select_codec(free_threaded=False, import_orjson=lambda: orjson)
-
-    assert isinstance(codec, json_codec.OrjsonCodec)
+def test_a_key_json_has_no_spelling_for_raises_type_error() -> None:
+    with pytest.raises(TypeError):
+        json_codec.dumps({(1, 2): "x"})
 
 
-def test_the_running_interpreter_gets_the_backend_its_build_allows() -> None:
-    expected: type[Any] = json_codec.StdlibCodec if _FREE_THREADED or not _orjson_installed() else json_codec.OrjsonCodec
-
-    assert isinstance(json_codec.CODEC, expected)
+def test_an_integer_beyond_64_bits_is_written_exactly() -> None:
+    assert json_codec.dumps([2**70]) == "[1180591620717411303424]"
 
 
 def test_importing_the_package_leaves_the_gil_off_on_a_free_threaded_build() -> None:
@@ -141,32 +133,7 @@ def test_importing_the_package_leaves_the_gil_off_on_a_free_threaded_build() -> 
     assert is_gil_enabled() is False
 
 
-def _orjson_installed() -> bool:
-    try:
-        metadata.version("orjson")
-    except metadata.PackageNotFoundError:
-        return False
-    return True
-
-
-def _orjson_installed_by(python_version: str, extras: tuple[str, ...]) -> bool:
-    """Whether the installed metadata pulls orjson in for that Python and those extras."""
+def test_no_python_version_or_extra_installs_orjson() -> None:
     requirements = [Requirement(line) for line in metadata.requires("lib_log_rich") or []]
-    orjson = [req for req in requirements if req.name == "orjson"]
-    environments = [{"python_version": python_version, "extra": extra} for extra in ("", *extras)]
-    return any(req.marker is None or req.marker.evaluate(env) for req in orjson for env in environments)
 
-
-@pytest.mark.parametrize(
-    ("python_version", "extras", "expected"),
-    [
-        pytest.param("3.10", (), True, id="3.10 plain"),
-        pytest.param("3.13", (), True, id="3.13 plain"),
-        pytest.param("3.14", (), False, id="3.14 plain"),
-        pytest.param("3.14", ("orjson",), True, id="3.14 with the orjson extra"),
-        pytest.param("3.15", (), False, id="3.15 plain"),
-        pytest.param("3.15", ("orjson",), True, id="3.15 with the orjson extra"),
-    ],
-)
-def test_orjson_is_required_below_3_14_and_an_extra_from_3_14(python_version: str, extras: tuple[str, ...], expected: bool) -> None:
-    assert _orjson_installed_by(python_version, extras) is expected
+    assert [req for req in requirements if req.name == "orjson"] == []

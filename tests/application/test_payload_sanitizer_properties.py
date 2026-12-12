@@ -154,11 +154,7 @@ def test_total_bytes_counts_an_unserialisable_value_as_its_json_text() -> None:
 
 
 def test_total_bytes_measures_an_int_json_cannot_hold_as_its_text() -> None:
-    """An int beyond 64 bits is measured as the codec emits it.
-
-    orjson refuses it even with a default, so it is measured as its quoted digits;
-    stdlib json (a free-threaded build) writes the digits themselves.
-    """
+    """An int beyond 64 bits is measured as the codec emits it: its digits, written exactly."""
     huge = 2**70
     extra = {"first": "kept", "huge": huge}
     emitted = _emitted_size(extra)

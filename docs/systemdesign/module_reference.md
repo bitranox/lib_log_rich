@@ -98,8 +98,8 @@ The MVP introduces a clean architecture layering:
 
 ## Implementation Details
 **Dependencies:**
-- Runtime deps: `rich`, `pydantic`, `python-dotenv`, `rich-click`, `lib_cli_exit_tools`, and `orjson` below Python 3.14 (from 3.14 `domain.json_codec` uses stdlib `json` unless the extra is installed).
-- Optional extras: `orjson`, `journald` (`systemd-python`), `eventlog` (`pywin32`). Graylog needs no extra; adapters are activated via configuration flags.
+- Runtime deps: `rich`, `pydantic` (its `pydantic-core` is also the JSON encoder of `domain.json_codec`), `python-dotenv`, `rich-click`, `lib_cli_exit_tools`.
+- Optional extras: `journald` (`systemd-python`), `eventlog` (`pywin32`). Graylog needs no extra; adapters are activated via configuration flags.
 - Development deps expanded to cover `hypothesis` (property tests) and `import-linter` (architecture gate).
 
 **Key Configuration:**
@@ -316,7 +316,7 @@ One line per module not described above, from its docstring.
 * `lib_log_rich.domain.dump_filter` - field predicates (`DumpFilter`, `build_dump_filter`) for filtering buffered events in dumps.
 * `lib_log_rich.domain.enums` - the option enumerations listed under Domain Layer.
 * `lib_log_rich.domain.identity` - the `SystemIdentity` value object (user, hostname, process id).
-* `lib_log_rich.domain.json_codec` - JSON encoding with orjson where it can run, and stdlib `json` where it cannot.
+* `lib_log_rich.domain.json_codec` - JSON encoding with pydantic-core, shaped to the form earlier releases wrote.
 * `lib_log_rich.domain.levels` - `LogLevel`, the stdlib levels plus icons and conversions.
 * `lib_log_rich.domain.palettes` - `CONSOLE_STYLE_THEMES`, the built-in palette per `ConsoleTheme`.
 * `lib_log_rich.domain.paths` - cross-platform path normalisation and serialisation.

@@ -4,10 +4,19 @@ All notable changes to this project will be documented in this file, following t
 
 ## [Unreleased]
 
-## [8.2.3] - 2026-11-27
+## [8.3.0] - 2026-12-12
 
 ### Changed
 
+- Events, checkpoints and dumps are encoded with pydantic-core (`pydantic_core.to_json`, part of
+  the existing `pydantic` dependency) on every interpreter, free-threaded 3.14t and 3.15t
+  included. orjson is no longer a dependency and the `orjson` extra is gone: orjson ships no
+  free-threaded build and carries four unpatched advisories (PYSEC-2026-4403 to 4406). The bytes
+  match what orjson wrote: `null` for NaN and infinity, ISO text for datetimes with UTC as
+  `+00:00`, a UUID's string form, an Enum's value. An int beyond 64 bits is now written out
+  exactly on every interpreter (orjson refused it).
+- `lib_log_rich.domain.json_codec` exports `PydanticCoreCodec` in place of `OrjsonCodec`,
+  `StdlibCodec` and `select_codec`; `dumps`, `CODEC` and `JsonCodec` are unchanged.
 - The bundled skill's wide tables use the compact form (no alignment padding past 300
   columns) that the bitranox table formatter writes since bitranox-skills 11.29.0, matching the
   marketplace copy. Whitespace only.

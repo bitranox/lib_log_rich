@@ -12,18 +12,16 @@ pip install lib_log_rich
 uv pip install lib_log_rich
 ```
 
-Optional extras pull in the platform bindings and the faster JSON encoder:
+Optional extras pull in the platform bindings:
 
-| Extra      | Installs                      | Use it for                                                                                                                                                                                                                                     |
-|------------|-------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `journald` | `systemd-python` (Linux only) | The journald adapter's native bindings; building it needs the system packages in [INSTALL_JOURNAL.md](INSTALL_JOURNAL.md).                                                                                                                     |
-| `eventlog` | `pywin32` (Windows only)      | The Windows Event Log adapter.                                                                                                                                                                                                                 |
-| `orjson`   | `orjson`                      | The faster JSON encoder on a normal (GIL) Python 3.14 or later; below 3.14 orjson is installed with the package. Never on a free-threaded build, see [JSON encoder and free-threaded Python](README.md#json-encoder-and-free-threaded-python). |
+| Extra      | Installs                      | Use it for                                                                                                                 |
+|------------|-------------------------------|----------------------------------------------------------------------------------------------------------------------------|
+| `journald` | `systemd-python` (Linux only) | The journald adapter's native bindings; building it needs the system packages in [INSTALL_JOURNAL.md](INSTALL_JOURNAL.md). |
+| `eventlog` | `pywin32` (Windows only)      | The Windows Event Log adapter.                                                                                             |
 
 ```bash
 pip install "lib_log_rich[journald]"
 pip install "lib_log_rich[eventlog]"
-pip install "lib_log_rich[orjson]"   # normal Python 3.14+ only
 ```
 
 ### Journald adapter prerequisites

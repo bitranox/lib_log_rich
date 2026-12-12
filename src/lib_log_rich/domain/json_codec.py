@@ -1,35 +1,30 @@
-"""JSON encoding with orjson where it can run, and stdlib json where it cannot.
+"""JSON encoding with pydantic-core.
 
-orjson ships no free-threaded build: its source build refuses a free-threaded
-interpreter, and importing a build without free-threading support would turn
-the GIL back on. On such an interpreter, or wherever orjson is not installed
-(it is an optional extra from Python 3.14), events, checkpoints and dumps are
-encoded with the standard library instead.
+pydantic-core encodes in Rust and ships free-threaded wheels, so every interpreter, 3.14t and
+3.15t included, writes events, checkpoints and dumps with the same encoder and the same bytes.
 
-The stdlib backend follows orjson where the two differ by default, so a file
-written by one reads the same under the other: NaN and infinity become
-``null``, datetimes / dates / times their ISO text, a UUID its string form and
-an Enum its value. Two differences remain and are valid JSON either way: a
-float exponent is spelled ``1e-07`` instead of ``1e-7``, and an int beyond 64
-bits is written out where orjson refuses it.
+The value is shaped before pydantic-core writes it, so the output keeps the form readers of
+lib_log_rich files already parse: NaN and infinity become ``null``; a datetime, date or time
+its ``isoformat()`` text (UTC as ``+00:00``: pydantic-core's own ``Z`` is refused by Python
+3.10's ``datetime.fromisoformat``); a UUID its string form; an Enum its value. Every other
+type JSON has no form for (bytes, a set, a Decimal, any other object) goes to the caller's
+``default``, or raises :class:`TypeError` when there is none, as the standard library does.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import enum
-import importlib
 import json
-import math
-import sysconfig
 import uuid
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+import pydantic_core
+
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from types import ModuleType
 
-__all__ = ["CODEC", "JsonCodec", "OrjsonCodec", "StdlibCodec", "dumps", "select_codec"]
+__all__ = ["CODEC", "JsonCodec", "PydanticCoreCodec", "dumps"]
 
 
 class JsonCodec(Protocol):
@@ -52,32 +47,11 @@ class JsonCodec(Protocol):
         ...
 
 
-class OrjsonCodec:
-    """Encode with orjson, the fast path on every build that can run it."""
-
-    def __init__(self, orjson: ModuleType) -> None:
-        """Bind the codec to the imported ``orjson`` module."""
-        self._orjson = orjson
-
-    def dumps(
-        self,
-        value: object,
-        *,
-        sort_keys: bool = False,
-        indent: bool = False,
-        default: Callable[[Any], object] | None = None,
-    ) -> str:
-        """Return ``value`` as JSON text (see :class:`JsonCodec`)."""
-        option = (self._orjson.OPT_SORT_KEYS if sort_keys else 0) | (self._orjson.OPT_INDENT_2 if indent else 0)
-        encoded: bytes = self._orjson.dumps(value, default=default, option=option)
-        return encoded.decode()
-
-
-class StdlibCodec:
-    """Encode with stdlib json, matching orjson's output where the two can agree.
+class PydanticCoreCodec:
+    """Encode with pydantic-core after shaping the value (see the module docstring).
 
     Example:
-        >>> StdlibCodec().dumps({"b": float("nan"), "a": 1}, sort_keys=True)
+        >>> PydanticCoreCodec().dumps({"b": float("nan"), "a": 1}, sort_keys=True)
         '{"a":1,"b":null}'
     """
 
@@ -90,81 +64,68 @@ class StdlibCodec:
         default: Callable[[Any], object] | None = None,
     ) -> str:
         """Return ``value`` as JSON text (see :class:`JsonCodec`)."""
-        return json.dumps(
-            _null_non_finite(value),
-            ensure_ascii=False,
-            sort_keys=sort_keys,
-            indent=2 if indent else None,
-            separators=None if indent else (",", ":"),
-            default=_orjson_compatible_default(default),
-        )
+        shaped = _shape(value, default=default, sort_keys=sort_keys)
+        try:
+            encoded = pydantic_core.to_json(shaped, indent=2 if indent else None, inf_nan_mode="null")
+        except pydantic_core.PydanticSerializationError as error:
+            # Left after shaping: text with a lone surrogate, which has no UTF-8 form.
+            raise TypeError(str(error)) from error
+        return encoded.decode()
 
 
-def _null_non_finite(value: object) -> object:
-    # stdlib json writes NaN/Infinity (not JSON); orjson writes null. No encoder
-    # hook sees a float, so the containers are rebuilt before encoding.
-    if isinstance(value, float):
-        return None if not math.isfinite(value) else value
+def _shape(value: object, *, default: Callable[[Any], object] | None, sort_keys: bool) -> object:
+    """Return ``value`` built only from types JSON writes directly.
+
+    Examples:
+        >>> _shape({2: dt.date(2025, 1, 2)}, default=None, sort_keys=False)
+        {'2': '2025-01-02'}
+        >>> _shape(b"x", default=None, sort_keys=False)
+        Traceback (most recent call last):
+        ...
+        TypeError: Type is not JSON serializable: bytes
+    """
+    if isinstance(value, enum.Enum):
+        return _shape(cast("object", value.value), default=default, sort_keys=sort_keys)
+    if value is None or isinstance(value, (str, int, float)):
+        return value
     if isinstance(value, dict):
-        mapping = cast("dict[object, object]", value)
-        return {key: _null_non_finite(item) for key, item in mapping.items()}
+        return _shape_mapping(cast("dict[object, object]", value), default=default, sort_keys=sort_keys)
     if isinstance(value, (list, tuple)):
         items = cast("list[object] | tuple[object, ...]", value)
-        return [_null_non_finite(item) for item in items]
-    return value
+        return [_shape(item, default=default, sort_keys=sort_keys) for item in items]
+    return _shape_other(value, default=default, sort_keys=sort_keys)
 
 
-def _orjson_compatible_default(caller_default: Callable[[Any], object] | None) -> Callable[[Any], object]:
-    """Encode the types orjson encodes natively, then defer to the caller's default."""
-
-    def default(value: object) -> object:
-        if isinstance(value, (dt.datetime, dt.date, dt.time)):
-            return value.isoformat()
-        if isinstance(value, uuid.UUID):
-            return str(value)
-        if isinstance(value, enum.Enum):
-            return _null_non_finite(value.value)
-        if caller_default is not None:
-            return caller_default(value)
+def _shape_other(value: object, *, default: Callable[[Any], object] | None, sort_keys: bool) -> object:
+    """Shape a value that is neither a JSON scalar nor a container (see :func:`_shape`)."""
+    if isinstance(value, (dt.datetime, dt.date, dt.time)):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if default is None:
         raise TypeError(f"Type is not JSON serializable: {type(value).__name__}")
-
-    return default
-
-
-def _import_orjson() -> ModuleType | None:
-    # By name, not an import statement: orjson is absent from every 3.14+ environment
-    # of the dev install (no marker tells 3.14t from 3.14), and a static import would
-    # leave the type checker unable to resolve the module there.
-    try:
-        return importlib.import_module("orjson")
-    except ImportError:
-        return None
+    return _shape(default(value), default=default, sort_keys=sort_keys)
 
 
-def select_codec(*, free_threaded: bool, import_orjson: Callable[[], ModuleType | None]) -> JsonCodec:
-    """Return the orjson codec when it can run here, else the stdlib codec.
-
-    Args:
-        free_threaded: Whether the interpreter is a free-threaded build. orjson is
-            never imported there: it has no free-threaded build, and importing one
-            without free-threading support would re-enable the GIL.
-        import_orjson: Returns the ``orjson`` module, or ``None`` when it is not installed.
-
-    Example:
-        >>> isinstance(select_codec(free_threaded=True, import_orjson=lambda: None), StdlibCodec)
-        True
-    """
-    if free_threaded:
-        return StdlibCodec()
-    orjson = import_orjson()
-    return StdlibCodec() if orjson is None else OrjsonCodec(orjson)
+def _shape_mapping(mapping: dict[object, object], *, default: Callable[[Any], object] | None, sort_keys: bool) -> dict[str, object]:
+    shaped = {_key(key): _shape(item, default=default, sort_keys=sort_keys) for key, item in mapping.items()}
+    return dict(sorted(shaped.items())) if sort_keys else shaped
 
 
-#: The codec this interpreter uses, chosen once at import.
-CODEC: JsonCodec = select_codec(
-    free_threaded=bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
-    import_orjson=_import_orjson,
-)
+def _key(key: object) -> str:
+    # The standard library's rule for object keys: text as is, a number, bool or None as its
+    # JSON spelling, anything else refused.
+    if isinstance(key, enum.Enum):
+        key = cast("object", key.value)
+    if isinstance(key, str):
+        return key
+    if key is None or isinstance(key, (int, float)):
+        return json.dumps(key)
+    raise TypeError(f"keys must be str, int, float, bool or None, not {type(key).__name__}")
+
+
+#: The codec this library encodes with.
+CODEC: JsonCodec = PydanticCoreCodec()
 
 
 def dumps(
@@ -174,7 +135,7 @@ def dumps(
     indent: bool = False,
     default: Callable[[Any], object] | None = None,
 ) -> str:
-    """Encode ``value`` with this interpreter's codec (see :class:`JsonCodec`).
+    """Encode ``value`` with :data:`CODEC` (see :class:`JsonCodec`).
 
     Example:
         >>> dumps({"b": 1, "a": [1.5, None]}, sort_keys=True)
