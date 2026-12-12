@@ -9,6 +9,11 @@ its ``isoformat()`` text (UTC as ``+00:00``: pydantic-core's own ``Z`` is refuse
 3.10's ``datetime.fromisoformat``); a UUID its string form; an Enum its value. Every other
 type JSON has no form for (bytes, a set, a Decimal, any other object) goes to the caller's
 ``default``, or raises :class:`TypeError` when there is none, as the standard library does.
+
+pydantic-core stops writing at a platform-dependent depth (98 levels on Windows, 254 on Linux,
+measured with pydantic-core 2.50.5). A value nested deeper is written by the standard library's
+``json`` instead, so how deep a value may nest does not depend on the platform; a small float
+in such a value is spelled the stdlib way (``1e-07`` rather than ``1e-7``).
 """
 
 from __future__ import annotations
@@ -16,8 +21,9 @@ from __future__ import annotations
 import datetime as dt
 import enum
 import json
+import math
 import uuid
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 
 import pydantic_core
 
@@ -25,6 +31,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 __all__ = ["CODEC", "JsonCodec", "PydanticCoreCodec", "dumps"]
+
+#: What a pydantic-core write error says when the value nests past its own limit.
+_PYDANTIC_CORE_TOO_DEEP: Final[str] = "Maximum serialization depth exceeded"
 
 
 class JsonCodec(Protocol):
@@ -68,9 +77,25 @@ class PydanticCoreCodec:
         try:
             encoded = pydantic_core.to_json(shaped, indent=2 if indent else None, inf_nan_mode="null")
         except pydantic_core.PydanticSerializationError as error:
+            if _PYDANTIC_CORE_TOO_DEEP in str(error):
+                return _stdlib_dumps(shaped, indent=indent)
             # Left after shaping: text with a lone surrogate, which has no UTF-8 form.
             raise TypeError(str(error)) from error
         return encoded.decode()
+
+
+def _stdlib_dumps(shaped: object, *, indent: bool) -> str:
+    """Write a shaped value nested past pydantic-core's limit with the standard library.
+
+    Raises:
+        TypeError: For text with a lone surrogate, as pydantic-core refuses it.
+    """
+    text = json.dumps(shaped, ensure_ascii=False, indent=2 if indent else None, separators=None if indent else (",", ":"), allow_nan=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise TypeError(str(error)) from error
+    return text
 
 
 def _shape(value: object, *, default: Callable[[Any], object] | None, sort_keys: bool) -> object:
@@ -86,7 +111,11 @@ def _shape(value: object, *, default: Callable[[Any], object] | None, sort_keys:
     """
     if isinstance(value, enum.Enum):
         return _shape(cast("object", value.value), default=default, sort_keys=sort_keys)
-    if value is None or isinstance(value, (str, int, float)):
+    if isinstance(value, float):
+        # null for NaN and infinity here, not only in pydantic-core: the stdlib writer that
+        # takes over past pydantic-core's depth limit has no such mode.
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, (str, int)):
         return value
     if isinstance(value, dict):
         return _shape_mapping(cast("dict[object, object]", value), default=default, sort_keys=sort_keys)

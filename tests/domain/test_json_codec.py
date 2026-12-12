@@ -112,6 +112,32 @@ def test_text_with_a_lone_surrogate_raises_type_error() -> None:
         json_codec.dumps({"s": "\ud800"})
 
 
+def _nested_list(depth: int, leaf: object) -> object:
+    value = leaf
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_a_value_nested_past_pydantic_cores_limit_is_still_written() -> None:
+    # 300 levels is past pydantic-core's write limit on every platform (98 on Windows, 254 on
+    # Linux), so this takes the standard-library path everywhere.
+    written = json_codec.dumps({"deep": _nested_list(300, math.nan)})
+
+    assert written == '{"deep":' + "[" * 300 + "null" + "]" * 300 + "}"
+
+
+def test_an_indented_value_nested_past_pydantic_cores_limit_is_indented_by_two() -> None:
+    written = json_codec.dumps(_nested_list(300, 1), indent=True)
+
+    assert written.splitlines()[:3] == ["[", "  [", "    ["]
+
+
+def test_a_lone_surrogate_nested_past_pydantic_cores_limit_raises_type_error() -> None:
+    with pytest.raises(TypeError):
+        json_codec.dumps(_nested_list(300, "\ud800"))
+
+
 def test_non_string_keys_are_spelled_as_json_spells_them() -> None:
     assert json_codec.dumps({1: "a", False: "b", None: "c", 1.5: "d"}) == '{"1":"a","false":"b","null":"c","1.5":"d"}'
 

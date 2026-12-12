@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file, following t
 
 ## [Unreleased]
 
+## [8.3.1] - 2026-12-12
+
+### Fixed
+
+- A value nested deeper than pydantic-core writes (98 levels on Windows, 254 on Linux) raised
+  `TypeError`, so on Windows an event, checkpoint or dump nested 99 levels deep failed to encode
+  where 8.2 wrote it. Such a value is now written by the standard library's `json`, with NaN and
+  infinity as `null` as before; a small float in it is spelled `1e-07` rather than `1e-7`.
+
 ## [8.3.0] - 2026-12-12
 
 ### Changed
