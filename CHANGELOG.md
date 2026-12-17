@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file, following t
 
 ## [Unreleased]
 
+### Docs
+
+- The `python-logging` skill: corrections and additions from field reports, matching its twin in the
+  bitranox-skills marketplace (12.12.0). Plugin 8.3.2.
+
 ## [8.3.1] - 2026-12-12
 
 ### Fixed
