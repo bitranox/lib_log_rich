@@ -10,6 +10,7 @@
 [![Code Style: Ruff](https://img.shields.io/badge/Code%20Style-Ruff-46A3FF?logo=ruff&labelColor=000)](https://docs.astral.sh/ruff/)
 [![codecov](https://codecov.io/gh/bitranox/lib_log_rich/graph/badge.svg?token=UFBaUDIgRk)](https://codecov.io/gh/bitranox/lib_log_rich)
 [![Maintainability](https://qlty.sh/badges/041ba2c1-37d6-40bb-85a0-ec5a8a0aca0c/maintainability.svg)](https://qlty.sh/gh/bitranox/projects/lib_log_rich)
+[![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-blue.svg)](https://deepwiki.com/bitranox/lib_log_rich)
 
  
 * **Enjoy vibrant Rich-style colored console output with clean formatting.**
@@ -1067,6 +1068,10 @@ The same skill is also available in the central [bitranox-skills](https://github
 - [CONTRIBUTING.md](CONTRIBUTING.md) - contribution expectations, coding standards, and review process.
 - [CHANGELOG.md](CHANGELOG.md) - release history and noteworthy changes.
 - [DIAGNOSTIC.md](DIAGNOSTIC.md) - diagnostic hook semantics, event catalogue, and instrumentation patterns.
+
+Explore the code: [architecture diagram](https://gitdiagram.com/bitranox/lib_log_rich) (GitDiagram),
+[ask questions about it](https://deepwiki.com/bitranox/lib_log_rich) (DeepWiki). Both are made by AI of third
+parties and may contain errors.
 
 ---
 
